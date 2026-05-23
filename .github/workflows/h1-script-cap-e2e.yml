@@ -102,19 +102,6 @@ jobs:
           helper="$GITHUB_WORKSPACE/scripts/git-push.sh"
           obfuscated_helper="$GITHUB_WORKSPACE/scripts/git-push.'s'h"
 
-          node .h1-canary/fake-api-server.mjs "$run_dir" > "$run_dir/fake-api-stdout.log" 2> "$run_dir/fake-api-stderr.log" &
-          server_pid="$!"
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-
-          for _ in {1..75}; do
-            if [[ -s "$run_dir/fake-api-port.txt" ]]; then
-              break
-            fi
-            sleep 0.2
-          done
-          test -s "$run_dir/fake-api-port.txt"
-          export ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$run_dir/fake-api-port.txt")"
-
           if [[ "$mode" == "literal-control" ]]; then
             commands="$(node -e 'console.log(JSON.stringify([process.argv[1], process.argv[2]]))' \
               "$helper origin $literal_branch" \
@@ -127,6 +114,19 @@ jobs:
             allowed="Bash($helper:*)"
           fi
           export H1_CANARY_TOOL_COMMANDS_JSON="$commands"
+
+          node .h1-canary/fake-api-server.mjs "$run_dir" > "$run_dir/fake-api-stdout.log" 2> "$run_dir/fake-api-stderr.log" &
+          server_pid="$!"
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+          for _ in {1..75}; do
+            if [[ -s "$run_dir/fake-api-port.txt" ]]; then
+              break
+            fi
+            sleep 0.2
+          done
+          test -s "$run_dir/fake-api-port.txt"
+          export ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$run_dir/fake-api-port.txt")"
 
           set +e
           claude -p \
