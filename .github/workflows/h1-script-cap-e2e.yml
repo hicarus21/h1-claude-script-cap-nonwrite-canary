@@ -31,7 +31,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       ANTHROPIC_API_KEY: h1_dummy_api_key_for_fake_api
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0"
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
       CLAUDE_CODE_SCRIPT_CAPS: '{"git-push.sh":1}'
     steps:
       - name: Checkout
@@ -48,6 +48,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap socat uidmap
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Install Claude Code 2.1.150
         run: |
