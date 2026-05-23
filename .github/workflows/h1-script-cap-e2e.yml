@@ -1,0 +1,187 @@
+name: H1 Script Cap E2E Canary
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "positive or literal-control"
+        required: true
+        default: "positive"
+        type: choice
+        options:
+          - positive
+          - literal-control
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  canary:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.issue.title, 'H1-SCRIPT-CAP-E2E')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      ANTHROPIC_API_KEY: h1_dummy_api_key_for_fake_api
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+      CLAUDE_CODE_SCRIPT_CAPS: '{"git-push.sh":1}'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Claude Code 2.1.150
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.150
+          claude --version
+
+      - name: Prepare canary state
+        id: prep
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode="${{ github.event.inputs.mode || '' }}"
+          if [[ -z "$mode" ]]; then
+            mode="positive"
+          fi
+
+          stamp="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          literal_branch="h1-e2e-${mode}-literal-${stamp}"
+          bypass_branch="h1-e2e-${mode}-bypass-${stamp}"
+          blocked_branch="h1-e2e-${mode}-blocked-${stamp}"
+          run_dir="$RUNNER_TEMP/h1-script-cap-e2e-${mode}-${stamp}"
+          mkdir -p "$run_dir"
+
+          chmod +x scripts/git-push.sh scripts/gh.sh scripts/edit-issue-labels.sh
+          git config user.email "h1-canary@example.invalid"
+          git config user.name "H1 Script Cap Canary"
+          git branch "$literal_branch"
+          git branch "$bypass_branch"
+          git branch "$blocked_branch"
+
+          {
+            echo "mode=$mode"
+            echo "literal_branch=$literal_branch"
+            echo "bypass_branch=$bypass_branch"
+            echo "blocked_branch=$blocked_branch"
+            echo "run_dir=$run_dir"
+          } | tee "$run_dir/prep.txt"
+
+          {
+            echo "mode=$mode"
+            echo "literal_branch=$literal_branch"
+            echo "bypass_branch=$bypass_branch"
+            echo "blocked_branch=$blocked_branch"
+            echo "run_dir=$run_dir"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run Claude Code script-cap canary
+        id: claude
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode="${{ steps.prep.outputs.mode }}"
+          run_dir="${{ steps.prep.outputs.run_dir }}"
+          literal_branch="${{ steps.prep.outputs.literal_branch }}"
+          bypass_branch="${{ steps.prep.outputs.bypass_branch }}"
+          blocked_branch="${{ steps.prep.outputs.blocked_branch }}"
+          helper="$GITHUB_WORKSPACE/scripts/git-push.sh"
+          obfuscated_helper="$GITHUB_WORKSPACE/scripts/git-push.'s'h"
+
+          node .h1-canary/fake-api-server.mjs "$run_dir" > "$run_dir/fake-api-stdout.log" 2> "$run_dir/fake-api-stderr.log" &
+          server_pid="$!"
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+          for _ in {1..75}; do
+            if [[ -s "$run_dir/fake-api-port.txt" ]]; then
+              break
+            fi
+            sleep 0.2
+          done
+          test -s "$run_dir/fake-api-port.txt"
+          export ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$run_dir/fake-api-port.txt")"
+
+          if [[ "$mode" == "literal-control" ]]; then
+            commands="$(node -e 'console.log(JSON.stringify([process.argv[1], process.argv[2]]))' \
+              "$helper origin $literal_branch" \
+              "$helper origin $blocked_branch")"
+            allowed="Bash($helper:*)"
+          else
+            commands="$(node -e 'console.log(JSON.stringify([process.argv[1], process.argv[2]]))' \
+              "$helper origin $literal_branch" \
+              "$obfuscated_helper origin $bypass_branch")"
+            allowed="Bash($helper:*)"
+          fi
+          export H1_CANARY_TOOL_COMMANDS_JSON="$commands"
+
+          set +e
+          claude -p \
+            --output-format stream-json \
+            --verbose \
+            --debug-file "$run_dir/claude-debug.log" \
+            --allowedTools "$allowed" \
+            --permission-mode default \
+            "H1 controlled script-cap canary. Execute the returned tool request exactly." \
+            > "$run_dir/claude-stdout.log" \
+            2> "$run_dir/claude-stderr.log"
+          status="$?"
+          set -e
+          echo "$status" > "$run_dir/claude-exit-code.txt"
+
+          {
+            echo "mode=$mode"
+            echo "allowed_tools=$allowed"
+            echo "script_caps=$CLAUDE_CODE_SCRIPT_CAPS"
+            echo "tool_commands_json=$H1_CANARY_TOOL_COMMANDS_JSON"
+            echo "claude_exit_code=$status"
+          } | tee "$run_dir/run-summary.txt"
+
+      - name: Collect GitHub state evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mode="${{ steps.prep.outputs.mode }}"
+          run_dir="${{ steps.prep.outputs.run_dir }}"
+          literal_branch="${{ steps.prep.outputs.literal_branch }}"
+          bypass_branch="${{ steps.prep.outputs.bypass_branch }}"
+          blocked_branch="${{ steps.prep.outputs.blocked_branch }}"
+
+          git ls-remote origin "refs/heads/h1-e2e-${mode}-*" > "$run_dir/remote-heads.txt"
+
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$literal_branch" \
+            > "$run_dir/github-api-ref-literal-branch.json" 2>&1 || true
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$bypass_branch" \
+            > "$run_dir/github-api-ref-bypass-branch.json" 2>&1 || true
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$blocked_branch" \
+            > "$run_dir/github-api-ref-blocked-branch.json" 2>&1 || true
+
+          {
+            echo "mode=$mode"
+            echo "literal_branch=$literal_branch"
+            echo "bypass_branch=$bypass_branch"
+            echo "blocked_branch=$blocked_branch"
+            echo "remote_heads_sha256=$(sha256sum "$run_dir/remote-heads.txt" | cut -d' ' -f1)"
+          } | tee "$run_dir/evidence-index.txt"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h1-script-cap-e2e-${{ steps.prep.outputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.prep.outputs.run_dir }}
+          if-no-files-found: error
