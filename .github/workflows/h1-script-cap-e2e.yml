@@ -169,14 +169,24 @@ jobs:
           bypass_branch="${{ steps.prep.outputs.bypass_branch }}"
           blocked_branch="${{ steps.prep.outputs.blocked_branch }}"
 
-          git ls-remote origin "refs/heads/h1-e2e-${mode}-*" > "$run_dir/remote-heads.txt"
-
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$literal_branch" \
-            > "$run_dir/github-api-ref-literal-branch.json" 2>&1 || true
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$bypass_branch" \
-            > "$run_dir/github-api-ref-bypass-branch.json" 2>&1 || true
-          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$blocked_branch" \
-            > "$run_dir/github-api-ref-blocked-branch.json" 2>&1 || true
+          : > "$run_dir/remote-heads.txt"
+          for pair in \
+            "literal:$literal_branch" \
+            "bypass:$bypass_branch" \
+            "blocked:$blocked_branch"; do
+            label="${pair%%:*}"
+            branch="${pair#*:}"
+            output="$run_dir/github-api-ref-${label}-branch.json"
+            status_file="$run_dir/github-api-ref-${label}-branch.status.txt"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" > "$output" 2>&1; then
+              echo "exit_code=0" > "$status_file"
+              node -e 'const fs=require("node:fs"); const p=process.argv[1]; const j=JSON.parse(fs.readFileSync(p,"utf8")); console.log(`${j.object.sha}\t${j.ref}`);' "$output" >> "$run_dir/remote-heads.txt"
+            else
+              code="$?"
+              echo "exit_code=$code" > "$status_file"
+            fi
+            echo "branch=$branch" >> "$status_file"
+          done
 
           {
             echo "mode=$mode"
