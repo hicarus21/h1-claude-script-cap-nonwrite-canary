@@ -178,6 +178,62 @@ function finalMessage(stream) {
   ];
 }
 
+function titleMessage(stream) {
+  const message = {
+    id: "msg_h1_title",
+    type: "message",
+    role: "assistant",
+    model: "claude-opus-4-7",
+    content: [{ type: "text", text: '{"title":"H1 script cap canary"}' }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: {
+      input_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 1,
+    },
+  };
+
+  if (!stream) return message;
+
+  return [
+    {
+      event: "message_start",
+      data: {
+        type: "message_start",
+        message: { ...message, content: [], stop_reason: null },
+      },
+    },
+    {
+      event: "content_block_start",
+      data: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+    },
+    {
+      event: "content_block_delta",
+      data: {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: '{"title":"H1 script cap canary"}' },
+      },
+    },
+    { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
+    {
+      event: "message_delta",
+      data: {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: 1 },
+      },
+    },
+    { event: "message_stop", data: { type: "message_stop" } },
+  ];
+}
+
 const server = createServer((req, res) => {
   let data = "";
   req.on("data", (chunk) => {
@@ -210,6 +266,17 @@ const server = createServer((req, res) => {
     }
 
     const stream = Boolean(body.stream);
+    const isTitleRequest =
+      Array.isArray(body.tools) &&
+      body.tools.length === 0 &&
+      body.output_config?.format?.schema?.properties?.title;
+    if (isTitleRequest) {
+      const response = titleMessage(stream);
+      if (stream) sse(res, response);
+      else json(res, response);
+      return;
+    }
+
     const response = toolUseMessage(messageCount, stream);
     messageCount += 1;
     if (stream) sse(res, response);
