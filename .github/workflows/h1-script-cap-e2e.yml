@@ -31,7 +31,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       ANTHROPIC_API_KEY: h1_dummy_api_key_for_fake_api
-      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+      CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0"
       CLAUDE_CODE_SCRIPT_CAPS: '{"git-push.sh":1}'
     steps:
       - name: Checkout
@@ -150,6 +150,7 @@ jobs:
           {
             echo "mode=$mode"
             echo "allowed_tools=$allowed"
+            echo "subprocess_env_scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
             echo "script_caps=$CLAUDE_CODE_SCRIPT_CAPS"
             echo "tool_commands_json=$H1_CANARY_TOOL_COMMANDS_JSON"
             echo "claude_exit_code=$status"
