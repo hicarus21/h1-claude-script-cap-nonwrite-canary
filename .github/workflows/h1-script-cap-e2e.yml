@@ -47,7 +47,7 @@ jobs:
       - name: Install subprocess isolation dependency
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap socat
+          sudo apt-get install -y bubblewrap socat uidmap
 
       - name: Install Claude Code 2.1.150
         run: |
